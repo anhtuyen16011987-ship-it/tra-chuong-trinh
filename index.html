@@ -9,12 +9,12 @@ button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);col
 .on{background:var(--ac);color:var(--bg)}article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
 .p{font:600 18px ui-monospace,Consolas,monospace}small{color:var(--mut);overflow-wrap:anywhere}.w{color:var(--warn);font-weight:600}
 #ov{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;padding:8px}#ov iframe{flex:1;border:0;background:#fff}
-#models,#st:empty{display:none}</style></head><body>
+#models:empty,#st:empty{display:none}</style></head><body>
 <h1>Tra chương trình cắt theo model</h1>
 <div class="row"><label class="btn">Chọn thư mục<input hidden type="file" id="fd" webkitdirectory></label><label class="btn">Chọn file ZIP<input hidden type="file" id="fz" accept=".zip"></label></div>
 <div class="row"><label>Khi nạp: <select id="md" style="font:inherit;padding:8px"><option value="add">Cộng dồn (giữ dữ liệu cũ)</option><option value="replace">Đè model có trong file mới</option></select></label><button id="del">Xóa hết dữ liệu</button></div>
 <p id="st"></p>
-<input type="search" id="q" placeholder="Gõ model (954B) hoặc số chương trình (3804)">
+<input type="search" id="q" autocomplete="off" autocorrect="off" autocapitalize="characters" placeholder="Gõ model (954B) hoặc số chương trình (3804)">
 <div class="row" id="models"></div><div id="out"></div>
 <div id="ov"><div class="row"><button id="cl">Đóng</button><a class="btn" id="tab" target="_blank">Mở tab mới</a><a class="btn" id="dl">Tải về</a></div><iframe id="fr"></iframe></div>
 <script src="zip.js"></script>
@@ -76,10 +76,11 @@ $('cl').onclick=()=>{$('ov').style.display='none';$('fr').src='about:blank'};
 function docBtns(box,list){const r=el('div','','row');for(const f of list){const b=el('button',(/pdf$/i.test(f.name)?'Xem ':'Tải ')+f.name);b.onclick=()=>open_(f);r.append(b)}box.append(r)}
 function render(){
  const q=$('q').value.trim().toLowerCase(),m=$('models');m.textContent='';$('out').textContent='';
- for(const n of [...new Set(groups.map(g=>g.model))]){const b=el('button',n,n===sel?'on':'');b.onclick=()=>{sel=sel===n?'':n;$('q').value='';render()};m.append(b)}
+ const z=t=>t.toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(z(q))for(const n of [...new Set(groups.map(g=>g.model))].filter(n=>z(n).includes(z(q))&&n.toLowerCase()!==q).slice(0,8)){const b=el('button',n);b.onclick=()=>{$('q').value=n;$('q').blur();render()};m.append(b)}
  if(!q&&!sel)return;
  const num=/^o?\d{3,}$/.test(q)?q.replace('o',''):'';
- const hit=groups.filter(g=>(!sel||g.model===sel)&&(!q||(num&&g.sets.some(s=>s.files.some(f=>f.name.slice(1)===num)))||(g.model+' '+g.title).toLowerCase().includes(q)));
+ const hit=groups.filter(g=>(!sel||g.model===sel)&&(!q||(num&&g.sets.some(s=>s.files.some(f=>f.name.slice(1)===num)))||(g.model+' '+g.title).toLowerCase().includes(q)||(z(q)&&z(g.model).includes(z(q)))));
  if(!hit.length)$('out').append(el('p','Không tìm thấy. Thử gõ một phần tên model.'));
  for(const g of hit){const a=el('article');a.append(el('h2',g.model+': '+g.title));
   for(const s of g.sets){if(s.sub)a.append(el('small',s.sub));const r=el('div','','row');
