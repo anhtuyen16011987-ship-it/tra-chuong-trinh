@@ -1,0 +1,104 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><title>Tra chương trình cắt</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14222e;--mut:#5b6b78;--line:#c5ced6;--ac:#0b5cad;--warn:#a8480b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#101820;--card:#1a2631;--ink:#e8eef3;--mut:#9fb0bd;--line:#36495a;--ac:#6fb4ff;--warn:#ffab6b}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;padding:calc(14px + env(safe-area-inset-top)) 14px 14px;max-width:760px;margin:auto}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:15px;margin:0 0 8px;overflow-wrap:anywhere}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:8px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}input[type=search]{font:inherit;width:100%;box-sizing:border-box;padding:12px;border:2px solid var(--ac);border-radius:6px;background:var(--card);color:var(--ink)}
+.on{background:var(--ac);color:var(--bg)}article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
+.p{font:600 18px ui-monospace,Consolas,monospace}small{color:var(--mut);overflow-wrap:anywhere}.w{color:var(--warn);font-weight:600}
+#ov{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;padding:8px}#ov iframe{flex:1;border:0;background:#fff}
+#models,#st:empty{display:none}</style></head><body>
+<h1>Tra chương trình cắt theo model</h1>
+<div class="row"><label class="btn">Chọn thư mục<input hidden type="file" id="fd" webkitdirectory></label><label class="btn">Chọn file ZIP<input hidden type="file" id="fz" accept=".zip"></label></div>
+<div class="row"><label>Khi nạp: <select id="md" style="font:inherit;padding:8px"><option value="add">Cộng dồn (giữ dữ liệu cũ)</option><option value="replace">Đè model có trong file mới</option></select></label><button id="del">Xóa hết dữ liệu</button></div>
+<p id="st"></p>
+<input type="search" id="q" placeholder="Gõ model (954B) hoặc số chương trình (3804)">
+<div class="row" id="models"></div><div id="out"></div>
+<div id="ov"><div class="row"><button id="cl">Đóng</button><a class="btn" id="tab" target="_blank">Mở tab mới</a><a class="btn" id="dl">Tải về</a></div><iframe id="fr"></iframe></div>
+<script src="zip.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const fail=m=>$('st').textContent='Lỗi: '+m;addEventListener('error',e=>fail(e.message));addEventListener('unhandledrejection',e=>fail(e.reason?.message||e.reason));let groups=[],sel='',url='';
+const el=(t,txt,c)=>{const e=document.createElement(t);if(txt)e.textContent=txt;if(c)e.className=c;return e};
+const junk=p=>/(^|\/)(__MACOSX|\.DS_Store|\._|~\$)|\.tmp$/i.test(p);
+const isDoc=n=>/chi[\s_-]*ti[eế]t/i.test(n.normalize('NFC'))&&/\.(pdf|xlsx|xlsm|xls)$/i.test(n);
+const LAY=/^MBP?-(.+?)-\s*layout/i;
+const db=new Promise((ok,no)=>{const r=indexedDB.open('tracat',1);r.onupgradeneeded=()=>r.result.createObjectStore('f',{keyPath:'path'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const tx=async(mode,fn)=>{const d=await db;return new Promise((ok,no)=>{const t=d.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})};
+const modelOf=p=>{const d=p.split('/').slice(0,-1),x=d.find(n=>LAY.test(n));return x?x.match(LAY)[1]:d[0]};
+async function add(files){
+ files=files.filter(f=>!junk(f.path)&&(/(^|\/)O\d+$/i.test(f.path)||isDoc(f.path.split('/').pop())));
+ const names={};for(const f of files){const d=f.path.split('/').slice(0,-1),i=d.findIndex(x=>LAY.test(x));if(i>0)names[d[i-1]]=d[i].match(LAY)[1]}
+ const items=files.map(f=>{const d=f.path.split('/'),name=d.pop();let i=d.findIndex(x=>LAY.test(x)),m;
+  if(i>=0)m=d[i].match(LAY)[1];else{i=d.findIndex(x=>names[x]);if(i>=0){m=names[d[i]];i++}}
+  return {f,path:m?[m,...d.slice(i),name].join('/'):f.path}});
+ if(!items.some(x=>/\/O\d+$/i.test(x.path))){$('st').textContent='ZIP không có file chương trình. Dữ liệu cũ được giữ nguyên.';return}
+ const replace=$('md').value==='replace';
+ try{await navigator.storage?.persist?.();const recs=[];
+  for(const x of items){recs.push({path:x.path,blob:await x.f.get()});$('st').textContent=`Đang đọc ${recs.length}/${items.length}…`}
+  const models=new Set(recs.map(r=>modelOf(r.path))),old=await tx('readonly',s=>s.getAllKeys());
+  $('st').textContent='Đang lưu vào máy…';
+  await tx('readwrite',s=>{if(replace)for(const k of old)if(models.has(modelOf(k)))s.delete(k);let r;for(const x of recs)r=s.put(x);return r});
+  await load();
+ }catch(e){
+  await build(items.map(x=>({path:x.path,get:x.f.get})),false);
+  $('st').textContent=`Không lưu được vào máy (${e?.name||e}). Vẫn tra được cho đến khi đóng app.`}}
+async function load(){const a=await tx('readonly',s=>s.getAll());await build(a.map(x=>({path:x.path,get:async()=>x.blob})),false)}
+async function build(files,keep=true){
+ if(keep)return add(files);
+ $('st').textContent='Đang lập danh mục…';
+ files=files.filter(f=>!junk(f.path)&&(/(^|\/)O\d+$/i.test(f.path)||isDoc(f.path.split('/').pop())));
+ const names={},docs={},progs={};
+ for(const f of files){const d=f.path.split('/');f.name=d.pop();f.dirs=d;
+  const i=d.findIndex(x=>LAY.test(x));if(i>0)names[d[i-1]]=d[i].match(LAY)[1]}
+ for(const f of files){const k=f.dirs.join('/');
+  if(/^O\d+$/i.test(f.name)){const t=await (await f.get()).slice(0,200).text();f.note=(t.match(/^O\d+\s*\((.*?)\)/m)||[])[1]||'';(progs[k]=progs[k]||[]).push(f)}
+  else if(isDoc(f.name))(docs[k]=docs[k]||[]).push(f)}
+ const map={};
+ for(const k in progs){const d=k.split('/');let i=d.findIndex(x=>LAY.test(x));
+  const model=i>=0?d[i].match(LAY)[1]:(d[d.length-2]||d[0]||'Không rõ');const low=i>=0?i:d.length-1;
+  let n=d.length;while(n>low&&!docs[d.slice(0,n).join('/')])n--;
+  const found=!!docs[d.slice(0,n).join('/')];const key=d.slice(0,found?n:d.length).join('/');
+  const g=map[key]=map[key]||{model,title:key.split('/').slice(low).join(' / '),docs:found?docs[key]:[],sets:[],common:[]};
+  g.sets.push({sub:d.slice(key.split('/').length).join(' / '),files:progs[k].sort((a,b)=>a.name.localeCompare(b.name))})}
+ groups=Object.values(map).sort((a,b)=>(a.model+a.title).localeCompare(b.model+b.title,'vi',{numeric:true}));
+ for(const g of groups)for(const k in docs){const l=k.split('/').pop();if(names[l]===g.model)g.common=docs[k]}
+ sel='';$('q').value='';
+ $('st').textContent=groups.length?'':'Không thấy file chương trình (tên dạng O1234). Hãy chọn đúng thư mục.';
+
+ render()}
+function open_(f){f.get().then(b=>{const pdf=/\.pdf$/i.test(f.name);if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(new Blob([b],{type:pdf?'application/pdf':'application/octet-stream'}));
+ if(!pdf){const a=el('a');a.href=url;a.download=f.name;a.click();return}
+ $('fr').src=url;$('tab').href=$('dl').href=url;$('dl').download=f.name;$('ov').style.display='flex'})}
+$('cl').onclick=()=>{$('ov').style.display='none';$('fr').src='about:blank'};
+function docBtns(box,list){const r=el('div','','row');for(const f of list){const b=el('button',(/pdf$/i.test(f.name)?'Xem ':'Tải ')+f.name);b.onclick=()=>open_(f);r.append(b)}box.append(r)}
+function render(){
+ const q=$('q').value.trim().toLowerCase(),m=$('models');m.textContent='';$('out').textContent='';
+ for(const n of [...new Set(groups.map(g=>g.model))]){const b=el('button',n,n===sel?'on':'');b.onclick=()=>{sel=sel===n?'':n;$('q').value='';render()};m.append(b)}
+ if(!q&&!sel)return;
+ const num=/^o?\d{3,}$/.test(q)?q.replace('o',''):'';
+ const hit=groups.filter(g=>(!sel||g.model===sel)&&(!q||(num&&g.sets.some(s=>s.files.some(f=>f.name.slice(1)===num)))||(g.model+' '+g.title).toLowerCase().includes(q)));
+ if(!hit.length)$('out').append(el('p','Không tìm thấy. Thử gõ một phần tên model.'));
+ for(const g of hit){const a=el('article');a.append(el('h2',g.model+': '+g.title));
+  for(const s of g.sets){if(s.sub)a.append(el('small',s.sub));const r=el('div','','row');
+   for(const f of s.files){const n=f.name.slice(1),b=el('button','','p'+(n===num?' on':''));b.textContent=f.name;b.title='Bấm để copy. '+f.note;
+    b.onclick=()=>{navigator.clipboard?.writeText(f.name);b.textContent='Đã copy';setTimeout(()=>b.textContent=f.name,900)};r.append(b)}
+   a.append(r);const notes=[...new Set(s.files.map(f=>f.note).filter(Boolean))];if(notes.length)a.append(el('small','Ghi trong file: '+notes.join(', ')))}
+  if(g.docs.length)docBtns(a,g.docs);else{a.append(el('p','Thiếu bản chi tiết sửa trong thư mục layout này.','w'));
+   if(g.common.length){a.append(el('small','Tài liệu chung của model (hãy kiểm tra đúng layout):'));docBtns(a,g.common)}}
+  $('out').append(a)}}
+$('q').oninput=render;
+$('fd').onchange=e=>build([...e.target.files].map(f=>({path:f.webkitRelativePath,get:async()=>f})));
+$('fz').onchange=async e=>{const file=e.target.files[0];if(!file)return;$('st').textContent='Đang đọc ZIP…';
+ try{zip.configure({useWebWorkers:false});const r=new zip.ZipReader(new zip.BlobReader(file),{filenameEncoding:'utf-8'});
+ const list=await r.getEntries();
+ await build(list.filter(x=>!x.directory).map(x=>({path:x.filename,get:()=>x.getData(new zip.BlobWriter())})))}
+ catch(x){$('st').textContent='Không đọc được ZIP: '+x.message}};
+tx('readonly',s=>s.count()).then(n=>{if(n)load()}).catch(()=>{});
+let arm;$('del').onclick=async()=>{const b=$('del');if(!arm){b.textContent='Bấm lần nữa để xóa hết';arm=setTimeout(()=>{arm=0;b.textContent='Xóa hết dữ liệu'},4000);return}
+ clearTimeout(arm);arm=0;b.textContent='Xóa hết dữ liệu';await tx('readwrite',s=>s.clear());groups=[];sel='';render();$('st').textContent='Đã xóa hết dữ liệu.'};
+for(const id of ['fd','fz'])$(id).addEventListener('click',e=>e.target.value='');
+navigator.serviceWorker?.register('sw.js').catch(()=>{});
+</script></body></html>
